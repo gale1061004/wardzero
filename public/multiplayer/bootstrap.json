@@ -1,0 +1,6 @@
+{
+  "build": "wardzero-mp-v1",
+  "signalingUrl": "wss://wardzero-realtime.onrender.com/ws",
+  "roomsUrl": "https://wardzero-realtime.onrender.com/api/rooms",
+  "iceTransportPolicy": "all"
+}
