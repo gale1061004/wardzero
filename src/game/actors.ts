@@ -162,6 +162,39 @@ function buildFallbackActor(role: ActorRole, mats: HospitalMaterialSet): THREE.G
   return g
 }
 
+function limb(a: THREE.Vector3, b: THREE.Vector3, radius: number, material: THREE.Material): THREE.Mesh {
+  const axis = b.clone().sub(a)
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.72, radius, axis.length(), 8, 1), material)
+  mesh.position.copy(a).add(b).multiplyScalar(0.5)
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize())
+  mesh.castShadow = true
+  return mesh
+}
+
+function buildGrotesqueOverlay(mats: HospitalMaterialSet): THREE.Group {
+  const g = new THREE.Group()
+  const flesh = mats.sssFlesh.clone()
+  flesh.color.set('#35151b'); flesh.roughness = 0.28; flesh.emissive = new THREE.Color('#210208'); flesh.emissiveIntensity = 0.4
+  const bone = new THREE.MeshStandardMaterial({ color: '#b7a69a', roughness: 0.62 })
+  const voidMat = new THREE.MeshStandardMaterial({ color: '#080306', roughness: 0.9 })
+  const eyeMat = new THREE.MeshBasicMaterial({ color: '#ff1730' })
+  g.add(limb(new THREE.Vector3(-0.48, 1.52, 0), new THREE.Vector3(-0.98, 1.08, 0.1), 0.16, flesh))
+  g.add(limb(new THREE.Vector3(-0.98, 1.08, 0.1), new THREE.Vector3(-1.42, 0.35, 0.24), 0.11, flesh))
+  g.add(limb(new THREE.Vector3(0.48, 1.48, 0), new THREE.Vector3(0.88, 1.02, -0.08), 0.13, flesh))
+  g.add(limb(new THREE.Vector3(0.88, 1.02, -0.08), new THREE.Vector3(1.22, 0.58, 0.38), 0.085, flesh))
+  g.add(limb(new THREE.Vector3(1.22, 0.58, 0.38), new THREE.Vector3(1.43, 0.12, 0.12), 0.055, bone))
+  for (let i = 0; i < 6; i += 1) {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.12 - i * 0.008, 0.42, 6), bone)
+    spike.position.set(0, 0.72 + i * 0.24, -0.34 - i * 0.018); spike.rotation.x = -Math.PI * 0.5; g.add(spike)
+  }
+  for (const x of [-0.18, 0.18]) for (let i = 0; i < 3; i += 1) g.add(limb(new THREE.Vector3(x, 1.24 - i * 0.13, 0.16), new THREE.Vector3(x * 1.9, 1.16 - i * 0.13, 0.3), 0.035, bone))
+  const mask = new THREE.Mesh(new THREE.SphereGeometry(0.31, 12, 8), voidMat)
+  mask.position.set(0, 1.98, 0.16); mask.scale.set(0.82, 1.12, 0.55); g.add(mask)
+  for (const x of [-0.105, 0.105]) { const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), eyeMat); eye.position.set(x, 2.03, 0.42); g.add(eye) }
+  const jaw = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.38, 7), bone); jaw.position.set(0, 1.72, 0.24); jaw.rotation.x = Math.PI; g.add(jaw)
+  return g
+}
+
 export class Actor {
   readonly root = new THREE.Group()
   readonly visualPivot = new THREE.Group()
@@ -189,6 +222,7 @@ export class Actor {
   private actions: Partial<Record<'idle' | 'walk' | 'run', THREE.AnimationAction>> = {}
   private activeClip: 'idle' | 'walk' | 'run' | null = null
   private currentModel: THREE.Object3D | null = null
+  private grotesqueOverlay: THREE.Group | null = null
   private readonly mats: HospitalMaterialSet
 
   constructor(
@@ -208,6 +242,7 @@ export class Actor {
 
     this.currentModel = buildFallbackActor(role, mats)
     this.visualPivot.add(this.currentModel)
+    if (role !== 'survivor') this.addGrotesqueOverlay()
 
     if (role === 'survivor') {
       const coneGeo = new THREE.ConeGeometry(0.95, 5.2, 14, 1, true)
@@ -270,6 +305,7 @@ export class Actor {
     const pinned = normalizeAndPinModel(cloned, this.baseHeight, facingYawOffset)
     this.visualPivot.add(pinned)
     this.currentModel = pinned
+    if (this.role !== 'survivor' || grotesqueTint) this.addGrotesqueOverlay()
 
     const mixer = new THREE.AnimationMixer(cloned)
     this.mixer = mixer
@@ -283,6 +319,13 @@ export class Actor {
     addClip('walk', clips.walk ?? gltf.animations[1] ?? clips.idle ?? gltf.animations[0])
     addClip('run', clips.run ?? gltf.animations[2] ?? clips.walk ?? gltf.animations[0])
     this.playClip('idle', 0)
+  }
+
+  private addGrotesqueOverlay(): void {
+    if (this.grotesqueOverlay) this.visualPivot.remove(this.grotesqueOverlay)
+    this.grotesqueOverlay = buildGrotesqueOverlay(this.mats)
+    this.grotesqueOverlay.renderOrder = 3
+    this.visualPivot.add(this.grotesqueOverlay)
   }
 
   /** Mutate a caught survivor into a taller, grotesque infected tagger! */
@@ -398,6 +441,7 @@ export class Actor {
       // Grotesque organic breathing twitch during climax rage
       const pulse = this.aiState === 'climax_rage' ? 1 + Math.sin(elapsed * 9) * 0.035 : 1
       this.visualPivot.scale.set(this.currentScale * pulse, this.currentScale, this.currentScale * pulse)
+      if (this.grotesqueOverlay) this.grotesqueOverlay.rotation.z = Math.sin(elapsed * 3.4) * (this.aiState === 'climax_rage' ? 0.035 : 0.015)
     }
 
     const spd = Math.hypot(this.velocity.x, this.velocity.z)

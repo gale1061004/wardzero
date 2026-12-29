@@ -11,6 +11,7 @@ import { TouchControls } from './ui/touch'
 import { Ui, type OnlineBoardEntry } from './ui/ui'
 import { createLeaderboardClient, type LeaderboardClient, type RunTicket } from '../leaderboard.js'
 import { createAdminBridge, type AdminEvent } from './admin-bridge'
+import { MultiplayerClient } from './multiplayer'
 
 const BOARD_ID = 'wardzero-escape-v1'
 const RULES_VERSION = 'v1'
@@ -36,8 +37,17 @@ async function boot(): Promise<void> {
 
   let game: Game | undefined
   let lockLostAt = 0
-  let lastRunOpts: { role?: PlayerRole; botCount?: number; roomName?: string } = {}
+  let lastRunOpts: { role?: PlayerRole; botCount?: number; roomName?: string; roomId?: string } = {}
   let propsPrefetched = false
+  const multiplayer = new MultiplayerClient({
+    joined: (_room, self, players) => { for (const player of players) if (player.id !== self.id) game?.upsertRemotePlayer(player) },
+    playerJoined: player => game?.upsertRemotePlayer(player),
+    playerLeft: id => game?.removeRemotePlayer(id),
+    pose: player => game?.upsertRemotePlayer(player),
+    chat: (sender, text) => ui.pushChat({ sender, text }),
+    signal: () => undefined,
+    status: text => ui.setMicStatus(false, text, 0),
+  })
 
   const applySettings = (d: SaveData) => {
     input.sensitivity = d.sensitivity
@@ -145,9 +155,10 @@ async function boot(): Promise<void> {
     })
   }
 
-  const startRun = (tutorial: boolean, opts?: { role?: PlayerRole; botCount?: number; roomName?: string }) => {
+  const startRun = (tutorial: boolean, opts?: { role?: PlayerRole; botCount?: number; roomName?: string; roomId?: string }) => {
     if (!game) return
     lastRunOpts = opts ?? lastRunOpts
+    multiplayer.connect({ roomId: lastRunOpts.roomId, create: !lastRunOpts.roomId, roomName: lastRunOpts.roomName, name: save.data.playerName || '생존자', role: lastRunOpts.role || 'survivor' })
     audio.unlock()
     audio.startMusic()
     ui.clearChat()
@@ -187,6 +198,7 @@ async function boot(): Promise<void> {
       return false
     }
     const ok = await game.mic.enable(audio.ctx)
+    if (ok && game.mic.mediaStream) void multiplayer.enableVoice(game.mic.mediaStream)
     save.update({ micEnabled: ok })
     ui.setMicStatus(ok, game.mic.statusText, game.mic.level)
     return ok
@@ -210,6 +222,7 @@ async function boot(): Promise<void> {
     toggleMic,
     retryBoot: () => void runBootPipeline(),
     sendChat: text => {
+      multiplayer.sendChat(text)
       ui.pushChat({ sender: save.data.playerName || '나', text })
       audio.play('ui', { volume: 0.4 })
     },
@@ -217,6 +230,7 @@ async function boot(): Promise<void> {
     submitOnlineScore,
     retryOnlineScore,
   })
+  void multiplayer.listRooms().then(rooms => ui.setRooms(rooms))
   createAdminBridge((event: AdminEvent) => {
     if (event.type === 'debug-state') game?.applyAdminState(event.state)
     else if (event.type === 'fake-sponsor' || event.type === 'fake-video') {
@@ -363,6 +377,10 @@ async function boot(): Promise<void> {
           ui.frame(frameSeconds)
           loop.paused = g.mode === 'paused'
           g.render(alpha, frameSeconds)
+          if (g.mode === 'playing') {
+            const pose = g.localPose()
+            multiplayer.sendPose(pose.x, pose.y, pose.z, pose.yaw)
+          }
           if (ui.screen === 'lobby' && g.mic.enabled) {
             const lv = g.mic.sample(0, false, false, false)
             ui.setMicStatus(true, g.mic.statusText, lv)

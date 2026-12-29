@@ -25,6 +25,7 @@ import {
 } from './rules'
 import { tuning } from './tuning'
 import { HOSPITAL_WAYPOINTS, HospitalWorld, isWalkable, type PropModelSet } from './world'
+import type { RemotePlayer } from '../multiplayer'
 
 export type Mode = 'attract' | 'playing' | 'paused' | 'ended'
 export type Hint = 'move' | 'look' | 'flashlight' | 'escape'
@@ -105,6 +106,8 @@ export class Game {
   private charModels: CharacterModelBundle = {}
   private stalkerClips: ActorClips = {}
   private survivorClips: ActorClips = {}
+  private remoteActors = new Map<string, Actor>()
+  private remoteTargets = new Map<string, { x: number; y: number; z: number; yaw: number }>()
 
   private simTime = 0
   private time = 0
@@ -166,6 +169,29 @@ export class Game {
     this.world.attachPropModels(props)
   }
 
+  upsertRemotePlayer(player: RemotePlayer): void {
+    if (!player?.id) return
+    let actor = this.remoteActors.get(player.id)
+    if (!actor) {
+      actor = new Actor(`remote-${player.id}`, player.name || '생존자', 'survivor', new THREE.Vector3(player.x, player.y, player.z), this.world.mats)
+      this.remoteActors.set(player.id, actor)
+      this.world.scene.add(actor.root)
+      if (this.charModels.survivor) actor.attachRiggedGltf(this.charModels.survivor, this.survivorClips)
+    }
+    this.remoteTargets.set(player.id, { x: player.x, y: player.y, z: player.z, yaw: player.yaw })
+  }
+
+  removeRemotePlayer(id: string): void {
+    const actor = this.remoteActors.get(id)
+    if (actor) this.world.scene.remove(actor.root)
+    this.remoteActors.delete(id)
+    this.remoteTargets.delete(id)
+  }
+
+  localPose(): { x: number; y: number; z: number; yaw: number } {
+    return { x: this.player.root.position.x, y: this.player.root.position.y, z: this.player.root.position.z, yaw: this.cam.yaw }
+  }
+
   private applyLoadedActorModels(): void {
     if (this.stalker && this.charModels.stalker) {
       this.stalker.attachRiggedGltf(this.charModels.stalker, this.stalkerClips, false)
@@ -176,6 +202,9 @@ export class Game {
       } else if (bot.role !== 'survivor' && this.charModels.stalker) {
         bot.attachRiggedGltf(this.charModels.stalker, this.stalkerClips, true)
       }
+    }
+    for (const actor of this.remoteActors.values()) {
+      if (this.charModels.survivor) actor.attachRiggedGltf(this.charModels.survivor, this.survivorClips, false)
     }
   }
 
@@ -1033,6 +1062,14 @@ export class Game {
     }
     for (const bot of this.bots) {
       bot.animate(frameSeconds, this.time, this.audio, listener, this.cam.yaw)
+    }
+    for (const [id, actor] of this.remoteActors ?? []) {
+      const target = this.remoteTargets.get(id)
+      if (target) {
+        actor.root.position.lerp(new THREE.Vector3(target.x, target.y, target.z), Math.min(1, frameSeconds * 12))
+        actor.root.rotation.y = THREE.MathUtils.damp(actor.root.rotation.y, target.yaw, 12, frameSeconds)
+      }
+      actor.animate(frameSeconds, this.time, this.audio, listener, this.cam.yaw)
     }
 
     this.fx.update(frameSeconds, this.time, this.cam.camera.position.z)

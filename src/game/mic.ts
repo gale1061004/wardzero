@@ -13,6 +13,8 @@ export class MicSensor {
   loud = false
   statusText = ''
 
+  get mediaStream(): MediaStream | null { return this.stream }
+
   private stream: MediaStream | null = null
   private source: MediaStreamAudioSourceNode | null = null
   private analyser: AnalyserNode | null = null

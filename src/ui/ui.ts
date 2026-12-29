@@ -39,7 +39,7 @@ export type OnlineSubmitState = {
 }
 
 export type UiActions = {
-  play(opts?: { role?: PlayerRole; botCount?: number; roomName?: string }): void
+  play(opts?: { role?: PlayerRole; botCount?: number; roomName?: string; roomId?: string }): void
   resume(): void
   restart(): void
   quit(): void
@@ -67,13 +67,6 @@ const GLYPH = {
   gamepad: { keys: '<kbd class="round">L</kbd>', stickR: '<kbd class="round">R</kbd>', select: '<kbd class="round a">A</kbd>', back: '<kbd class="round b">B</kbd>' },
 }
 
-const INITIAL_ROOMS: LobbyRoom[] = [
-  { id: 'room-1', name: '제0병동 야간 수색조', role: 'survivor', botCount: 3, status: 'waiting' },
-  { id: 'room-2', name: '격리병동 감염 술래잡기', role: 'tagger', botCount: 4, status: 'waiting' },
-  { id: 'room-3', name: '간호사실 정적 챌린지', role: 'survivor', botCount: 2, status: 'active' },
-  { id: 'room-4', name: '지하 영안실 탈출방', role: 'survivor', botCount: 3, status: 'waiting' },
-]
-
 export class Ui {
   screen: Screen = 'boot'
   private readonly root: HTMLElement
@@ -84,7 +77,8 @@ export class Ui {
   private lastRun?: RunState
   private savedRank = -1
   private lastMethod = ''
-  private rooms: LobbyRoom[] = [...INITIAL_ROOMS]
+  // No fabricated rooms: until a real room service exists, the list stays empty.
+  private rooms: LobbyRoom[] = []
   private createRole: PlayerRole = 'survivor'
   private createBots = 3
   private boardTab: 'online' | 'local' = 'online'
@@ -128,6 +122,11 @@ export class Ui {
   show(screen: Screen): void {
     this.stack.length = 0
     this.setScreen(screen)
+  }
+
+  setRooms(rooms: Array<{ id: string; name: string; players: number; max: number; status: 'waiting' | 'active' }>): void {
+    this.rooms = rooms.map(r => ({ id: r.id, name: r.name, role: 'survivor', botCount: Math.max(0, r.players - 1), status: r.status }))
+    if (this.screen === 'lobby') this.renderLobbyRooms()
   }
 
   push(screen: Screen): void {
@@ -385,6 +384,12 @@ export class Ui {
   private renderLobbyRooms(): void {
     const ul = this.q('.room-list')
     ul.innerHTML = ''
+    if (this.rooms.length === 0) {
+      const empty = document.createElement('li')
+      empty.className = 'room-empty'
+      empty.textContent = this.i18n.t('lobby.roomsEmpty')
+      ul.append(empty)
+    }
     for (const r of this.rooms) {
       const li = document.createElement('li')
       li.className = 'room-item'
@@ -658,26 +663,17 @@ export class Ui {
         const room = this.rooms.find(r => r.id === target.dataset.roomId)
         if (room) {
           this.save.update({ role: room.role })
-          this.actions.play({ role: room.role, botCount: room.botCount, roomName: room.name })
+          this.actions.play({ role: room.role, botCount: room.botCount, roomName: room.name, roomId: room.id })
         }
         break
       }
       case 'create-room': {
         const nameInput = this.q<HTMLInputElement>('.lobby-room-input')
         const roomName = nameInput.value.trim().slice(0, 24) || '제0병동 신규 격리방'
-        const created: LobbyRoom = {
-          id: `room-${Date.now()}`,
-          name: roomName,
-          role: this.createRole,
-          botCount: this.createBots,
-          status: 'waiting',
-        }
-        this.rooms.unshift(created)
-        if (this.rooms.length > 6) this.rooms.pop()
         nameInput.value = ''
-        this.renderLobbyRooms()
-        this.save.update({ role: created.role })
-        this.actions.play({ role: created.role, botCount: created.botCount, roomName: created.name })
+        // This starts a local AI session; it never creates or advertises a fake online room.
+        this.save.update({ role: this.createRole })
+        this.actions.play({ role: this.createRole, botCount: this.createBots, roomName })
         break
       }
       case 'test-mic':
