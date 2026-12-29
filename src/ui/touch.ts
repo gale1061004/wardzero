@@ -1,8 +1,10 @@
-import type { Input } from '../engine/input'
+import type { Action, Input } from '../engine/input'
 
 /**
- * On-screen touch controls: a hidden-until-touch floating stick on the left half, drag-to-look on
- * the right half, and JUMP / DASH buttons. Enabled automatically on the first touch.
+ * On-screen mobile touch controls:
+ * - Hidden-until-touch floating virtual joystick on the left 45% of the viewport
+ * - Drag-to-look across the right half
+ * - Horror action buttons: interact (E), sprint (Shift), flashlight (F), vision peek (Q), hold breath (C)
  */
 export class TouchControls {
   private stickId: number | null = null
@@ -21,13 +23,16 @@ export class TouchControls {
     const enable = () => document.body.classList.add('has-touch')
     if (matchMedia('(pointer: coarse)').matches) enable()
     window.addEventListener('touchstart', enable, { once: true, passive: true })
-    // Any touch switches hints/prompts to touch, even taps on menu buttons.
-    window.addEventListener('pointerdown', e => {
-      if (e.pointerType === 'touch') {
-        enable()
-        this.input.method = 'touch'
-      }
-    }, { capture: true })
+    window.addEventListener(
+      'pointerdown',
+      e => {
+        if (e.pointerType === 'touch') {
+          enable()
+          this.input.method = 'touch'
+        }
+      },
+      { capture: true },
+    )
 
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!
     canvas.addEventListener('pointerdown', e => {
@@ -43,6 +48,7 @@ export class TouchControls {
         this.last = { x: e.clientX, y: e.clientY }
       }
     })
+
     window.addEventListener('pointermove', e => {
       if (e.pointerId === this.stickId) {
         const r = radius()
@@ -60,12 +66,14 @@ export class TouchControls {
         this.last = { x: e.clientX, y: e.clientY }
       }
     })
+
     const resetStick = () => {
       this.stickId = null
       this.knob.style.transform = ''
       this.stick.classList.remove('is-active')
       this.input.setTouchMove(0, 0)
     }
+
     const end = (e: PointerEvent) => {
       if (e.pointerId === this.stickId) resetStick()
       if (e.pointerId === this.lookId) this.lookId = null
@@ -78,13 +86,13 @@ export class TouchControls {
       for (const btn of layer.querySelectorAll<HTMLElement>('[data-touch]')) {
         if (btn.classList.contains('is-down')) {
           btn.classList.remove('is-down')
-          this.input.setTouchButton(btn.dataset.touch as 'jump' | 'dash', false)
+          this.input.setTouchButton(btn.dataset.touch as Action, false)
         }
       }
     })
 
     for (const btn of layer.querySelectorAll<HTMLElement>('[data-touch]')) {
-      const action = btn.dataset.touch as 'jump' | 'dash'
+      const action = btn.dataset.touch as Action
       btn.addEventListener('pointerdown', e => {
         e.preventDefault()
         btn.setPointerCapture(e.pointerId)

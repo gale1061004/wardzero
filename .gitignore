@@ -2,3 +2,24 @@ node_modules/
 dist/
 shots/
 /.manus-webdev/preview-identity.json
+# Assets restored from assets.lock.json
+/assets/audio/ambience_hospital.mp3
+/assets/audio/bgm_horror.mp3
+/assets/audio/sfx_bisect_gore.mp3
+/assets/audio/sfx_car_escape.mp3
+/assets/audio/sfx_door_handle.mp3
+/assets/audio/sfx_flashlight.mp3
+/assets/audio/sfx_footsteps_wet.mp3
+/assets/audio/sfx_generator.mp3
+/assets/audio/sfx_jumpscare.mp3
+/assets/audio/sfx_monster_breath.mp3
+/assets/audio/sfx_monster_melt.mp3
+/assets/audio/sfx_ui.mp3
+/assets/models/escape_van.glb
+/assets/models/generator.glb
+/assets/models/hospital_bed.glb
+/assets/models/stalker_anim.glb
+/assets/models/survivor_anim.glb
+/assets/models/vision_device.glb
+/assets/share/favicon.png
+/assets/share/og.png

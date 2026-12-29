@@ -1,23 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { CONFIG } from '../src/game/config'
-import { ISLANDS, planStones, rng } from '../src/game/world'
+import { HOSPITAL_WALLS, HOSPITAL_WAYPOINTS, isWalkable, rng } from '../src/game/world'
 
-// Jump reach from config: apex height and flat walking distance.
-const apex = CONFIG.player.jumpSpeed ** 2 / (2 * -CONFIG.player.gravity)
-const airtime = (2 * CONFIG.player.jumpSpeed) / -CONFIG.player.gravity
-const reach = CONFIG.player.walkSpeed * airtime
-
-describe('level', () => {
-  it('generates stepping stones that are always jumpable', () => {
-    for (let a = 0; a < ISLANDS.length; a += 1) {
-      for (let b = 0; b < ISLANDS.length; b += 1) {
-        if (a === b) continue
-        const stones = planStones(ISLANDS[a], ISLANDS[b])
-        const hops = [ISLANDS[a].top, ...stones.map(s => s.top), ISLANDS[b].top]
-        for (let i = 1; i < hops.length; i += 1) expect(hops[i] - hops[i - 1]).toBeLessThan(apex * 0.75)
-      }
+describe('ward zero hospital layout', () => {
+  it('keeps the player spawn and every AI navigation waypoint unobstructed', () => {
+    expect(isWalkable(0, 12.2, 0.48, false)).toBe(true)
+    for (const wp of HOSPITAL_WAYPOINTS) {
+      expect(isWalkable(wp.x, wp.z, 0.48, false), `waypoint (${wp.x},${wp.z})`).toBe(true)
     }
-    expect(reach).toBeGreaterThan(2.3 + 1)
+  })
+
+  it('blocks hospital walls and the locked perimeter fence until escape opens', () => {
+    expect(HOSPITAL_WALLS.length).toBeGreaterThan(8)
+    expect(isWalkable(-4.5, -13.5, 0.4, false)).toBe(false)
+    expect(isWalkable(0, -16, 0.4, false)).toBe(true)
+    expect(isWalkable(0, -24.5, 0.4, false)).toBe(false)
+    expect(isWalkable(0, -25.0, 0.4, true)).toBe(true)
+  })
+
+  it('keeps all three emergency generator alcoves reachable', () => {
+    expect(isWalkable(-12.2, -12.6, 0.45, false)).toBe(true)
+    expect(isWalkable(12.2, -12.2, 0.45, false)).toBe(true)
+    expect(isWalkable(12.4, 12.2, 0.45, false)).toBe(true)
+    expect(isWalkable(7.0, 6.8, 0.45, false)).toBe(true)
   })
 
   it('rng is deterministic', () => {

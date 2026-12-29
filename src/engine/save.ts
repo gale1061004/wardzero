@@ -1,24 +1,25 @@
 /**
- * Versioned local save. Everything the player keeps between sessions lives in one JSON record so
- * it is easy to migrate. Corrupt or foreign data falls back to defaults instead of crashing.
+ * Versioned local save. Corrupt or foreign data falls back cleanly to defaults.
  */
-export type Locale = 'en' | 'zh-CN'
+export type Locale = 'ko-KR'
 export type Quality = 'low' | 'medium' | 'high'
+export type PlayerRole = 'survivor' | 'tagger'
 
 export type ScoreEntry = { name: string; score: number; seconds: number; at: number }
 
 export type SaveData = {
   version: 1
-  /** '' = never chosen; the game follows the browser language until the player picks one. */
   locale: Locale | ''
   musicVolume: number
   sfxVolume: number
   muted: boolean
+  micEnabled: boolean
   sensitivity: number
   invertY: boolean
   quality: Quality
   reducedMotion: boolean
   tutorialDone: boolean
+  role: PlayerRole
   playerName: string
   leaderboard: ScoreEntry[]
 }
@@ -29,16 +30,18 @@ export const LEADERBOARD_SIZE = 10
 export function defaultSave(): SaveData {
   return {
     version: 1,
-    locale: '',
-    musicVolume: 0.7,
-    sfxVolume: 0.8,
+    locale: 'ko-KR',
+    musicVolume: 0.72,
+    sfxVolume: 0.85,
     muted: false,
+    micEnabled: false,
     sensitivity: 1,
     invertY: false,
     quality: 'high',
     reducedMotion: false,
     tutorialDone: false,
-    playerName: 'PLAYER',
+    role: 'survivor',
+    playerName: '생존자01',
     leaderboard: [],
   }
 }
@@ -61,15 +64,17 @@ export function parseSave(raw: string | null): SaveData {
   const board = Array.isArray(data.leaderboard) ? data.leaderboard : []
   return {
     version: 1,
-    locale: data.locale === 'en' || data.locale === 'zh-CN' ? data.locale : '',
+    locale: 'ko-KR',
     musicVolume: clamp01(data.musicVolume, base.musicVolume),
     sfxVolume: clamp01(data.sfxVolume, base.sfxVolume),
     muted: data.muted === true,
+    micEnabled: data.micEnabled === true,
     sensitivity: typeof data.sensitivity === 'number' && data.sensitivity >= 0.2 && data.sensitivity <= 3 ? data.sensitivity : base.sensitivity,
     invertY: data.invertY === true,
     quality: data.quality === 'low' || data.quality === 'medium' || data.quality === 'high' ? data.quality : base.quality,
     reducedMotion: data.reducedMotion === true,
     tutorialDone: data.tutorialDone === true,
+    role: data.role === 'tagger' ? 'tagger' : 'survivor',
     playerName: typeof data.playerName === 'string' && data.playerName.trim() ? data.playerName.trim().slice(0, 16) : base.playerName,
     leaderboard: board
       .filter((e): e is ScoreEntry => !!e && typeof e === 'object' && typeof (e as ScoreEntry).name === 'string' && Number.isFinite((e as ScoreEntry).score))

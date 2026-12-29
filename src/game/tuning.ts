@@ -2,34 +2,65 @@ import { CONFIG, DEFAULT_CONFIG } from './config'
 
 type Mode = 'LIVE' | 'NEXT_ACTION' | 'NEXT_RUN'
 type Boundary = 'jump' | 'dash' | 'run'
-type Control = { id: string; type: 'number'; category: string; label: string; description: string; unit: string;
-  default: number; min: number; max: number; step: number; applyMode: Mode; integrity: 'COSMETIC' | 'GAMEPLAY' }
+type Control = {
+  id: string
+  type: 'number'
+  category: string
+  label: string
+  description: string
+  unit: string
+  default: number
+  min: number
+  max: number
+  step: number
+  applyMode: Mode
+  integrity: 'COSMETIC' | 'GAMEPLAY'
+}
 type Binding = { control: Control; boundary?: Boundary; read(): number; write(value: number): void }
 
 const bindings: Binding[] = []
-function number<S extends keyof typeof CONFIG>(section: S, key: keyof typeof CONFIG[S] & string,
-  label: string, min: number, max: number, step: number, unit: string, boundary?: Boundary): void {
+function number<S extends keyof typeof CONFIG>(
+  section: S,
+  key: keyof (typeof CONFIG)[S] & string,
+  label: string,
+  min: number,
+  max: number,
+  step: number,
+  unit: string,
+  boundary?: Boundary,
+): void {
   const values = CONFIG[section] as Record<string, number>
   const defaults = DEFAULT_CONFIG[section] as Record<string, number>
-  bindings.push({ control: Object.freeze({ id: `${section}.${key}`, type: 'number', category: section === 'player' ? 'Movement' : section === 'camera' ? 'Camera' : 'Run',
-    label, description: boundary === 'jump' ? 'Applies when the next jump starts.' : boundary === 'dash' ? 'Applies when the next dash starts.' : boundary === 'run' ? 'Applies when a new run starts.' : 'Updates this preview immediately.',
-    unit, default: defaults[key], min, max, step,
-    applyMode: boundary === 'run' ? 'NEXT_RUN' : boundary ? 'NEXT_ACTION' : 'LIVE',
-    integrity: section === 'camera' ? 'COSMETIC' : 'GAMEPLAY' }), boundary,
-    read: () => values[key], write: value => { values[key] = value } })
+  bindings.push({
+    control: Object.freeze({
+      id: `${section}.${key}`,
+      type: 'number',
+      category: section === 'player' ? '이동' : section === 'camera' ? '카메라' : section === 'stalker' ? '괴물 AI' : '라운드',
+      label,
+      description: boundary === 'run' ? '다음 라운드 시작 시 적용됩니다.' : '현재 프리뷰에 즉시 반영됩니다.',
+      unit,
+      default: defaults[key],
+      min,
+      max,
+      step,
+      applyMode: boundary === 'run' ? 'NEXT_RUN' : boundary ? 'NEXT_ACTION' : 'LIVE',
+      integrity: section === 'camera' ? 'COSMETIC' : 'GAMEPLAY',
+    }),
+    boundary,
+    read: () => values[key],
+    write: value => {
+      values[key] = value
+    },
+  })
 }
-number('player', 'walkSpeed', 'Walking speed', 1, 14, 0.5, 'm/s')
-number('player', 'sprintSpeed', 'Sprint speed', 1, 20, 0.5, 'm/s')
-number('player', 'acceleration', 'Acceleration', 12, 120, 1, '')
-number('player', 'airControl', 'Air control', 0, 1, 0.05, '')
-number('player', 'jumpSpeed', 'Jump strength', 4, 16, 0.5, 'm/s', 'jump')
-number('player', 'dashSpeed', 'Dash speed', 8, 30, 1, 'm/s', 'dash')
-number('player', 'dashTime', 'Dash duration', 0.08, 0.4, 0.02, 's', 'dash')
-number('camera', 'fov', 'Field of view', 40, 100, 1, '°')
-number('camera', 'distance', 'Camera distance', 3, 12, 0.1, 'm')
-number('camera', 'follow', 'Camera follow speed', 2, 20, 1, '')
-number('run', 'seconds', 'Time limit', 30, 300, 10, 's', 'run')
-number('run', 'lives', 'Starting lives', 1, 10, 1, '', 'run')
+
+number('player', 'walkSpeed', '걷기 속도', 1.5, 10, 0.5, 'm/s')
+number('player', 'sprintSpeed', '질주 속도', 3, 14, 0.5, 'm/s')
+number('player', 'batteryDrain', '손전등 배터리 소모율', 0, 8, 0.5, '%/s')
+number('stalker', 'chaseSpeed', '괴물 추격 속도', 2, 10, 0.25, 'm/s')
+number('stalker', 'climaxSpeed', '탈출 폭주 속도', 3, 11, 0.25, 'm/s')
+number('camera', 'fov', '시야각 (FOV)', 45, 90, 1, '°')
+number('run', 'seconds', '제한 시간', 60, 480, 30, 's', 'run')
 
 const byId = new Map(bindings.map(binding => [binding.control.id, binding]))
 let requested = Object.fromEntries(bindings.map(({ control }) => [control.id, control.default]))
@@ -39,7 +70,9 @@ let unranked = false
 const gameplayModified = () => bindings.some(binding => binding.control.integrity === 'GAMEPLAY' && binding.read() !== binding.control.default)
 
 export const tuning = {
-  get unranked(): boolean { return unranked },
+  get unranked(): boolean {
+    return unranked
+  },
   controls: Object.freeze(bindings.map(binding => binding.control)),
   read() {
     return { requested: { ...requested }, active: Object.fromEntries(bindings.map(binding => [binding.control.id, binding.read()])) }
@@ -58,8 +91,6 @@ export const tuning = {
     const nextActive = this.read().active
     for (const [id, value] of entries) if (byId.get(id)!.control.applyMode === 'LIVE') nextActive[id] = value
     if (!valid(candidate) || !valid(nextActive)) throw new Error('Walking speed must not exceed sprint speed')
-    // All writes are simple assignments, synchronously committed before the next
-    // physics/render callback. No engine callbacks run during this transaction.
     requested = candidate
     for (const [id, value] of entries) {
       const binding = byId.get(id)!
@@ -69,7 +100,6 @@ export const tuning = {
   },
   activate(boundary: Boundary): void {
     for (const binding of bindings) if (binding.boundary === boundary) binding.write(requested[binding.control.id])
-    // Reset only at a new run; resetting values mid-run cannot restore eligibility.
     unranked = boundary === 'run' ? gameplayModified() : unranked || gameplayModified()
   },
 }

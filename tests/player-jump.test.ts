@@ -1,82 +1,84 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { initPhysics, Physics } from '../src/engine/physics'
-import { Player, type PlayerEvent, type PlayerIntent } from '../src/game/player'
-import { CONFIG } from '../src/game/config'
+import { Player } from '../src/game/player'
+import type { HidingSpot } from '../src/game/world'
 
 let physics: Physics
+let scene: THREE.Scene
 let player: Player
-let events: PlayerEvent[]
-const neutral: PlayerIntent = { moveX: 0, moveY: 0, sprint: false, jumpPressed: false, jumpHeld: false, dashPressed: false }
-function step(intent: Partial<PlayerIntent> = {}): void { player.step(1 / 60, { ...neutral, ...intent }, 0, events) }
-const jumps = () => events.filter(e => e.type === 'jump')
 
 beforeEach(async () => {
   await initPhysics()
   physics = new Physics()
-  player = new Player(physics, new THREE.Vector3(0, 5, 0), [])
-  events = []
+  physics.addStaticBox(new THREE.Vector3(0, -0.25, 0), new THREE.Vector3(40, 0.5, 40))
+  scene = new THREE.Scene()
+  player = new Player(physics, scene, new THREE.Vector3(0, 0, 0))
 })
 afterEach(() => physics.dispose())
 
-describe('jump and dash priority', () => {
-  it('jumps immediately when A and dash arrive together on the ground', () => {
-    player.grounded = true
-    step({ jumpPressed: true, jumpHeld: true, dashPressed: true })
-    expect(events).toEqual([{ type: 'jump' }])
-    expect(player.dashing).toBe(false)
-    expect(player.velocity.y).toBeCloseTo(CONFIG.player.jumpSpeed + CONFIG.player.gravity / 60)
-    // Suppressed dash must not spend its cooldown.
-    step({ dashPressed: true })
-    expect(player.dashing).toBe(true)
+describe('ward zero first-person player', () => {
+  it('walks forward along -Z when yaw=0 and accelerates when sprinting', () => {
+    for (let i = 0; i < 15; i += 1) {
+      player.step(1 / 60, { moveX: 0, moveY: 1, sprint: false, crouch: false }, 0, {
+        maxSpeed: 4.2,
+        canSprint: true,
+        isTagger: false,
+      })
+      physics.step(1 / 60)
+    }
+    const walkZ = player.root.position.z
+    expect(walkZ).toBeLessThan(-0.4)
+
+    player.teleport(new THREE.Vector3(0, 0, 0))
+    for (let i = 0; i < 15; i += 1) {
+      player.step(1 / 60, { moveX: 0, moveY: 1, sprint: true, crouch: false }, 0, {
+        maxSpeed: 4.2,
+        canSprint: true,
+        isTagger: false,
+      })
+      physics.step(1 / 60)
+    }
+    expect(player.root.position.z).toBeLessThan(walkZ)
   })
-  it('interrupts an active dash with a valid grounded jump', () => {
-    player.grounded = true; step({ dashPressed: true })
-    expect(player.dashing).toBe(true)
-    player.grounded = true; step({ jumpPressed: true, jumpHeld: true })
-    expect(jumps()).toHaveLength(1)
-    expect(player.dashing).toBe(false)
-    expect(player.velocity.y).toBeGreaterThan(0)
-    // Cancelling the active dash must not reset its cooldown.
-    step({ dashPressed: true })
-    expect(events.filter(e => e.type === 'dash')).toHaveLength(1)
+
+  it('freezes movement inside a hiding spot and slams the door closed', () => {
+    const doorPivot = new THREE.Group()
+    doorPivot.rotation.y = -1.25
+    const spot: HidingSpot = {
+      id: 'door-test',
+      kind: 'door',
+      interactPos: new THREE.Vector3(-5, 0, 0),
+      insidePos: new THREE.Vector3(-6, 0, 0),
+      peekYaw: 0,
+      outsideStalkPos: new THREE.Vector3(-3, 0, 0),
+      handlePivot: new THREE.Group(),
+      doorPivot,
+      handleTurnPhase: 0,
+    }
+    player.enterHide(spot)
+    expect(player.hidingSpot).toBe(spot)
+    expect(doorPivot.rotation.y).toBe(0)
+    expect(player.root.position.x).toBeCloseTo(-6)
+    player.step(1 / 60, { moveX: 1, moveY: 1, sprint: true, crouch: false }, 0, {
+      maxSpeed: 4.2,
+      canSprint: true,
+      isTagger: false,
+    })
+    expect(player.horizontalSpeed).toBe(0)
+    player.exitHide()
+    expect(player.hidingSpot).toBeNull()
+    expect(doorPivot.rotation.y).toBe(-1.25)
   })
-  it('accepts a jump in the final valid coyote step', () => {
-    player.grounded = true; step()
-    for (let i = 0; i < 6; i++) step()
-    step({ jumpPressed: true, jumpHeld: true })
-    expect(jumps()).toHaveLength(1)
-  })
-  it('does not add an air jump once the coyote window has expired', () => {
-    player.grounded = true; step()
-    for (let i = 0; i < 8; i++) step()
-    step({ jumpPressed: true, jumpHeld: true, dashPressed: true })
-    expect(jumps()).toHaveLength(0)
-    expect(player.dashing).toBe(true)
-  })
-  it('keeps a pre-landing jump buffered and cancels dash when landing permits it', () => {
-    step({ dashPressed: true, jumpPressed: true })
-    expect(jumps()).toHaveLength(0)
-    step(); step()
-    player.grounded = true; step()
-    expect(jumps()).toHaveLength(1)
-    expect(player.dashing).toBe(false)
-  })
-  it('does not jump on a much later landing after buffered input expires', () => {
-    step({ jumpPressed: true, dashPressed: true })
-    for (let i = 0; i < 30; i++) step()
-    player.grounded = true; step()
-    expect(jumps()).toHaveLength(0)
-  })
-  it('does not repeat jump just because A remains held at landing', () => {
-    player.grounded = true; step({ jumpPressed: true, jumpHeld: true })
-    for (let i = 0; i < 30; i++) step({ jumpHeld: true })
-    player.grounded = true; step({ jumpHeld: true })
-    expect(jumps()).toHaveLength(1)
-  })
-  it('keeps short-press jump gravity after interrupting dash', () => {
-    player.grounded = true; step({ dashPressed: true })
-    player.grounded = true; step({ jumpPressed: true, jumpHeld: false })
-    expect(player.velocity.y).toBeCloseTo(CONFIG.player.jumpSpeed + CONFIG.player.lowJumpGravity / 60)
+
+  it('turns off volumetric flashlight cone when battery is empty', () => {
+    const cam = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 100)
+    player.updateFlashlight(cam, true, 100, 1, false)
+    expect(player.flashlight.intensity).toBeGreaterThan(20)
+    expect(player.flashCone.visible).toBe(true)
+
+    player.updateFlashlight(cam, true, 0, 1, false)
+    expect(player.flashlight.intensity).toBe(0)
+    expect(player.flashCone.visible).toBe(false)
   })
 })

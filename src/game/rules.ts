@@ -1,99 +1,236 @@
+import type { PlayerRole } from '../engine/save'
 import { CONFIG } from './config'
 
-/**
- * Pure run rules: score, combo, lives, clock, win/lose. No three.js, no Rapier, no DOM — the
- * scene reports events and reads the resulting state, and unit tests cover every rule here.
- */
-export type RunPhase = 'playing' | 'won' | 'lost'
-export type LoseReason = 'time' | 'lives'
+export type RunPhase = 'playing' | 'cinematic' | 'won' | 'lost'
+export type EscapeStage = 'explore' | 'climax' | 'escaped'
+export type LoseReason = 'caught' | 'time' | null
+
+export type ParticipantStatus = 'alive' | 'infected' | 'escaped'
+
+export type ParticipantSummary = {
+  id: string
+  name: string
+  isPlayer: boolean
+  status: ParticipantStatus
+}
 
 export type RunState = {
-  unranked: boolean
   phase: RunPhase
-  loseReason?: LoseReason
+  role: PlayerRole
+  escapeStage: EscapeStage
+  loseReason: LoseReason
   score: number
-  lives: number
-  timeLeft: number
   elapsed: number
-  collected: number
-  total: number
-  combo: number
-  comboTimer: number
-  invulnerable: number
-  /** End-of-run bonuses (already included in `score`), kept separate for the results screen. */
+  timeLeft: number
+  generatorsLit: number
+  generatorsTotal: number
+  infections: number
+  survivorsTotal: number
+  survivorsAlive: number
+  infectedCount: number
+  battery: number
+  flashlightOn: boolean
+  stamina: number
+  breath: number
+  holdingBreath: boolean
+  noiseLevel: number
+  hiding: boolean
+  silenceActive: boolean
+  visionCharges: number
+  visionTimer: number
+  visionTargetName: string
+  stealthBonus: number
+  escapeBonus: number
   timeBonus: number
-  lifeBonus: number
+  unranked: boolean
+  lives: number
+  invulnerable: number
+  nursesBetrayed: boolean
 }
 
-export function createRun(totalCores: number, rules = CONFIG): RunState {
+export function createRun(role: PlayerRole = 'survivor', botCount = CONFIG.run.botCount, unranked = false): RunState {
+  const survivorsTotal = botCount + 1
   return {
-    unranked: false,
     phase: 'playing',
+    role,
+    escapeStage: 'explore',
+    loseReason: null,
     score: 0,
-    lives: rules.run.lives,
-    timeLeft: rules.run.seconds,
     elapsed: 0,
-    collected: 0,
-    total: totalCores,
-    combo: 0,
-    comboTimer: 0,
-    invulnerable: 0,
+    timeLeft: CONFIG.run.seconds,
+    generatorsLit: 0,
+    generatorsTotal: CONFIG.run.generatorsTotal,
+    infections: 0,
+    survivorsTotal,
+    survivorsAlive: survivorsTotal,
+    infectedCount: 1,
+    battery: CONFIG.player.batteryMax,
+    flashlightOn: true,
+    stamina: CONFIG.player.staminaMax,
+    breath: CONFIG.player.breathMax,
+    holdingBreath: false,
+    noiseLevel: 0,
+    hiding: false,
+    silenceActive: false,
+    visionCharges: 2,
+    visionTimer: 0,
+    visionTargetName: '',
+    stealthBonus: 0,
+    escapeBonus: 0,
     timeBonus: 0,
-    lifeBonus: 0,
+    unranked,
+    lives: CONFIG.run.lives,
+    invulnerable: 0,
+    nursesBetrayed: false,
   }
 }
 
-export function tick(s: RunState, dt: number): RunState {
-  if (s.phase !== 'playing') return s
-  const timeLeft = Math.max(0, s.timeLeft - dt)
-  const comboTimer = Math.max(0, s.comboTimer - dt)
-  const next: RunState = {
-    ...s,
+export function tickRun(state: RunState, dt: number): RunState {
+  if (state.phase !== 'playing') return state
+  const elapsed = state.elapsed + dt
+  const timeLeft = Math.max(0, state.timeLeft - dt)
+  const invulnerable = Math.max(0, state.invulnerable - dt)
+  const visionTimer = Math.max(0, state.visionTimer - dt)
+  const visionTargetName = visionTimer > 0 ? state.visionTargetName : ''
+
+  let battery = state.battery
+  let flashlightOn = state.flashlightOn
+  if (flashlightOn && battery > 0) {
+    battery = Math.max(0, battery - CONFIG.player.batteryDrain * dt)
+    if (battery <= 0.01) {
+      battery = 0
+      flashlightOn = false
+    }
+  }
+
+  if (timeLeft <= 0) {
+    return {
+      ...state,
+      elapsed,
+      timeLeft: 0,
+      invulnerable,
+      visionTimer,
+      visionTargetName,
+      battery,
+      flashlightOn,
+      phase: 'lost',
+      loseReason: 'time',
+    }
+  }
+
+  return {
+    ...state,
+    elapsed,
     timeLeft,
-    elapsed: s.elapsed + dt,
-    comboTimer,
-    combo: comboTimer > 0 ? s.combo : 0,
-    invulnerable: Math.max(0, s.invulnerable - dt),
+    invulnerable,
+    visionTimer,
+    visionTargetName,
+    battery,
+    flashlightOn,
   }
-  if (timeLeft <= 0) return { ...next, phase: 'lost', loseReason: 'time' }
-  return next
 }
 
-/** A core was picked up. Returns the new state and the points it was worth (for popups). */
-export function collect(s: RunState, rules = CONFIG): { state: RunState; points: number } {
-  if (s.phase !== 'playing') return { state: s, points: 0 }
-  const combo = Math.min(rules.score.comboMax, s.comboTimer > 0 ? s.combo + 1 : 1)
-  const points = rules.score.core * combo
-  const collected = s.collected + 1
-  let next: RunState = { ...s, score: s.score + points, combo, comboTimer: rules.score.comboWindow, collected }
-  if (collected >= s.total) {
-    const timeBonus = Math.ceil(next.timeLeft) * rules.score.timeBonus
-    const lifeBonus = next.lives * rules.score.lifeBonus
-    next = { ...next, phase: 'won', timeBonus, lifeBonus, score: next.score + timeBonus + lifeBonus }
+/** Activate one emergency generator; hitting the target triggers Escape Climax! */
+export function activateGenerator(state: RunState): { state: RunState; triggeredClimax: boolean; points: number } {
+  if (state.phase !== 'playing' || state.generatorsLit >= state.generatorsTotal) {
+    return { state, triggeredClimax: false, points: 0 }
   }
-  return { state: next, points }
+  const generatorsLit = state.generatorsLit + 1
+  const points = CONFIG.score.generator
+  const triggeredClimax = generatorsLit >= state.generatorsTotal
+  return {
+    points,
+    triggeredClimax,
+    state: {
+      ...state,
+      generatorsLit,
+      score: state.score + points,
+      escapeStage: triggeredClimax ? 'climax' : state.escapeStage,
+    },
+  }
 }
 
-/** The player was hit or fell. Ignored while invulnerable unless `fell` (falling always costs a life). */
-export function damage(s: RunState, fell = false, rules = CONFIG): { state: RunState; hurt: boolean } {
-  if (s.phase !== 'playing') return { state: s, hurt: false }
-  if (!fell && s.invulnerable > 0) return { state: s, hurt: false }
-  const lives = s.lives - 1
-  const next: RunState = { ...s, lives, combo: 0, comboTimer: 0, invulnerable: rules.run.invulnerable }
-  if (lives <= 0) return { state: { ...next, lives: 0, phase: 'lost', loseReason: 'lives' }, hurt: true }
-  return { state: next, hurt: true }
+/** Player climbs over the perimeter fence during Escape Climax -> victory! */
+export function completeEscape(state: RunState): RunState {
+  if (state.phase === 'won' || state.phase === 'lost') return state
+  const timeBonus = Math.ceil(state.timeLeft) * CONFIG.score.timeBonus
+  const stealthBonus = state.nursesBetrayed ? CONFIG.score.stealthBonus : Math.round(CONFIG.score.stealthBonus * 0.5)
+  const escapeBonus = CONFIG.score.escapeBonus
+  return {
+    ...state,
+    phase: 'won',
+    escapeStage: 'escaped',
+    timeBonus,
+    stealthBonus,
+    escapeBonus,
+    score: state.score + timeBonus + stealthBonus + escapeBonus,
+  }
 }
 
-/** Star rating on the results screen: 1 for finishing, +1 at half time left, +1 with no hits. */
-export function stars(s: RunState, rules = CONFIG): number {
-  if (s.phase !== 'won') return 0
+/** Tagger role catches a survivor -> mutates them into a giant infected tagger. */
+export function recordInfection(state: RunState): { state: RunState; allInfected: boolean; points: number } {
+  if (state.phase !== 'playing') return { state, allInfected: false, points: 0 }
+  const survivorsAlive = Math.max(0, state.survivorsAlive - 1)
+  const infectedCount = state.infectedCount + 1
+  const infections = state.role === 'tagger' ? state.infections + 1 : state.infections
+  const points = state.role === 'tagger' ? CONFIG.score.infection : 0
+  const allInfected = state.role === 'tagger' && survivorsAlive <= 0
+  const timeBonus = allInfected ? Math.ceil(state.timeLeft) * CONFIG.score.timeBonus : state.timeBonus
+  const escapeBonus = allInfected ? CONFIG.score.escapeBonus : state.escapeBonus
+  return {
+    points,
+    allInfected,
+    state: {
+      ...state,
+      survivorsAlive,
+      infectedCount,
+      infections,
+      timeBonus,
+      escapeBonus,
+      score: state.score + points + (allInfected ? timeBonus + escapeBonus : 0),
+      phase: allInfected ? 'won' : state.phase,
+    },
+  }
+}
+
+/** Player survivor gets caught by the Stalker -> bisection cutscene -> lost run. */
+export function catchPlayer(state: RunState): RunState {
+  if (state.phase !== 'playing' || state.invulnerable > 0) return state
+  return {
+    ...state,
+    lives: 0,
+    phase: 'lost',
+    loseReason: 'caught',
+    survivorsAlive: Math.max(0, state.survivorsAlive - 1),
+    infectedCount: state.infectedCount + 1,
+  }
+}
+
+/** Activate participant vision-peeking item. */
+export function triggerVisionPeek(state: RunState, targetName: string, duration = 5.5): { state: RunState; activated: boolean } {
+  if (state.phase !== 'playing' || state.visionCharges <= 0 || state.visionTimer > 0) {
+    return { state, activated: false }
+  }
+  return {
+    activated: true,
+    state: {
+      ...state,
+      visionCharges: state.visionCharges - 1,
+      visionTimer: duration,
+      visionTargetName: targetName,
+    },
+  }
+}
+
+export function stars(state: RunState): 0 | 1 | 2 | 3 {
+  if (state.phase !== 'won') return 0
   let n = 1
-  if (s.timeLeft >= rules.run.seconds / 2) n += 1
-  if (s.lives === rules.run.lives) n += 1
-  return n
+  if (state.timeLeft >= CONFIG.run.seconds * 0.35) n += 1
+  if (state.battery > 15 || state.role === 'tagger') n += 1
+  return n as 1 | 2 | 3
 }
 
 export function formatClock(seconds: number): string {
-  const whole = Math.max(0, Math.ceil(seconds))
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+  const s = Math.max(0, Math.ceil(seconds))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }

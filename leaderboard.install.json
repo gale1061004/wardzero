@@ -1,0 +1,9 @@
+{
+  "identity": "guest",
+  "boards": [
+    {
+      "id": "wardzero-escape-v1",
+      "rulesVersion": "v1"
+    }
+  ]
+}
